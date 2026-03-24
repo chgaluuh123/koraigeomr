@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="mn">
+<head>
+    <meta charset="UTF-8">
+    <title>Geometry Dash: Press Start Edition</title>
+    <style>
+        body { margin: 0; background: #000; overflow: hidden; font-family: 'Arial Black', sans-serif; }
+        #game-container { position: relative; width: 100vw; height: 100vh; transition: transform 0.1s; }
+        
+        #ui { 
+            position: absolute; top: 20px; left: 20px; color: #fff; z-index: 10; 
+            pointer-events: none; text-shadow: 0 0 10px #00f2ff; 
+        }
+
+        .overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.85); display: flex;
+            flex-direction: column; align-items: center; justify-content: center;
+            color: white; z-index: 100;
+        }
+
+        .hidden { display: none !important; }
+
+        button {
+            padding: 15px 60px; font-size: 30px; background: #00f2ff;
+            border: none; cursor: pointer; font-weight: bold;
+            border-radius: 5px; box-shadow: 0 0 20px #00f2ff; color: #000;
+            transition: 0.2s;
+        }
+        
+        button:hover { transform: scale(1.1); background: #fff; }
+        canvas { display: block; }
+
+        /* Дэлгэц чичирхийлэх эффект */
+        .shake { animation: shake 0.2s infinite; }
+        @keyframes shake {
+            0% { transform: translate(2px, 2px); }
+            50% { transform: translate(-2px, -2px); }
+            100% { transform: translate(2px, -2px); }
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div id="ui">
+        <div id="stats" style="font-size: 28px;">PROGRESS: 0%</div>
+        <div id="alert" style="color: #ff0055; font-size: 18px; margin-top: 5px; opacity: 0;">WARNING: BOSS NEARBY!</div>
+    </div>
+
+    <div id="start-screen" class="overlay">
+        <h1 style="font-size: 70px; color: #00f2ff; text-shadow: 0 0 20px #00f2ff; margin: 0;">PRESS START</h1>
+        <p style="color: #555; margin-bottom: 20px;">SPACE - Үсрэх | Түвшин ахих тусам хэцүү болно</p>
+        <button onclick="startGame()">PLAY</button>
+    </div>
+
+    <div id="death-screen" class="overlay hidden">
+        <h2 style="color: #ff0055; font-size: 50px; margin: 0;">LEVEL FAILED</h2>
+        <p id="final-stats" style="font-size: 20px; margin: 20px 0;"></p>
+        <button onclick="startGame()">RETRY</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+</div>
+
+<script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const container = document.getElementById("game-container");
+    const alertMsg = document.getElementById("alert");
+    
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+
+    let gameActive = false;
+    let distance = 0;
+    let frame = 0;
+    let obstacles = [];
+    let bgScroll = 0;
+    
+    const player = {
+        x: 200, y: 0, size: 45, dy: 0,
+        gravity: 0.9, jumpForce: 16, angle: 0,
+        color: "#00f2ff"
+    };
+
+    // Boss-ын логик (Press Start-ын мангас шиг)
+    const boss = { x: -300, targetX: -300, speed: 2 };
+
+    function startGame() {
+        gameActive = true;
+        distance = 0;
+        frame = 0;
+        obstacles = [];
+        boss.x = -300;
+        player.y = canvas.height - 150;
+        player.dy = 0;
+        
+        document.getElementById("start-screen").classList.add("hidden");
+        document.getElementById("death-screen").classList.add("hidden");
+        animate();
+    }
+
+    // Сааднуудын багц (Level Design)
+    function spawnPattern() {
+        const ground = canvas.height - 100;
+        const r = Math.random();
+        
+        if (r < 0.3) { // 3 дараалсан өргөс
+            for(let i=0; i<3; i++) obstacles.push({x: canvas.width + (i*45), y: ground, type: 'spike'});
+        } else if (r < 0.6) { // Блок + өргөс
+            obstacles.push({x: canvas.width, y: ground-40, type: 'block', w: 40, h: 40});
+            obstacles.push({x: canvas.width, y: ground-80, type: 'spike'});
+        } else { // Агаарын саад
+            obstacles.push({x: canvas.width, y: ground-120, type: 'block', w: 80, h: 20});
+            obstacles.push({x: canvas.width + 100, y: ground, type: 'spike'});
+        }
+    }
+
+    function update() {
+        if (!gameActive) return;
+
+        distance += 1;
+        frame++;
+        bgScroll -= 6;
+
+        // Progress UI
+        document.getElementById("stats").innerText = `PROGRESS: ${Math.min(100, Math.floor(distance/30))}%`;
+
+        // Physics
+        player.dy += player.gravity;
+        player.y += player.dy;
+
+        const groundY = canvas.height - 100;
+        if (player.y > groundY - player.size) {
+            player.y = groundY - player.size;
+            player.dy = 0;
+            player.angle = Math.round(player.angle / 90) * 90;
+        } else {
+            player.angle += 8;
+        }
+
+        // Boss Movement (Press Start мэдрэмж)
+        if (distance > 500) {
+            boss.targetX = 50; 
+            alertMsg.style.opacity = 1;
+            container.classList.add("shake");
+        } else {
+            container.classList.remove("shake");
+        }
+        boss.x += (boss.targetX - boss.x) * 0.02;
+
+        // Spawn
+        if (frame % 60 === 0) spawnPattern();
+
+        // Obstacles movement & collision
+        obstacles.forEach((obs, i) => {
+            obs.x -= 12; // Хурд
+
+            let hSize = 8; // Hitbox margin
+            if (player.x + hSize < obs.x + (obs.w || 40) && 
+                player.x + player.size - hSize > obs.x &&
+                player.y + hSize < (obs.y + (obs.h || 0)) + 40 &&
+                player.y + player.size - hSize > (obs.type === 'spike' ? obs.y : obs.y)) {
+                gameOver();
+            }
+
+            if (obs.x < -200) obstacles.splice(i, 1);
+        });
+    }
+
+    function draw() {
+        ctx.fillStyle = "#050510";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // Grid Background
+        ctx.strokeStyle = "#112";
+        for (let i = bgScroll % 60; i < canvas.width; i += 60) {
+            ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, canvas.height); ctx.stroke();
+        }
+
+        // Ground
+        ctx.fillStyle = "#0a0a1a";
+        ctx.fillRect(0, canvas.height - 100, canvas.width, 100);
+        ctx.strokeStyle = "#00f2ff";
+        ctx.strokeRect(0, canvas.height - 100, canvas.width, 4);
+
+        // Obstacles
+        obstacles.forEach(obs => {
+            if (obs.type === 'spike') {
+                ctx.fillStyle = "#ff0044";
+                ctx.beginPath();
+                ctx.moveTo(obs.x, obs.y);
+                ctx.lineTo(obs.x + 20, obs.y - 45);
+                ctx.lineTo(obs.x + 40, obs.y);
+                ctx.fill();
+            } else {
+                ctx.fillStyle = "#222";
+                ctx.strokeStyle = "#fff";
+                ctx.fillRect(obs.x, obs.y, obs.w, obs.h);
+                ctx.strokeRect(obs.x, obs.y, obs.w, obs.h);
+            }
+        });
+
+        // Boss (Scary Red Eye)
+        ctx.fillStyle = "rgba(255, 0, 85, 0.2)";
+        ctx.fillRect(boss.x - 200, 0, 400, canvas.height);
+        ctx.fillStyle = "#ff0055";
+        ctx.beginPath();
+        ctx.arc(boss.x, canvas.height/2, 60, 0, Math.PI*2);
+        ctx.fill();
+
+        // Player
+        ctx.save();
+        ctx.translate(player.x + player.size/2, player.y + player.size/2);
+        ctx.rotate(player.angle * Math.PI / 180);
+        ctx.shadowBlur = 20; ctx.shadowColor = player.color;
+        ctx.fillStyle = player.color;
+        ctx.fillRect(-player.size/2, -player.size/2, player.size, player.size);
+        ctx.strokeStyle = "white"; ctx.strokeRect(-12, -12, 24, 24);
+        ctx.restore();
+    }
+
+    function gameOver() {
+        gameActive = false;
+        document.getElementById("final-stats").innerText = `PROGRESS: ${Math.min(100, Math.floor(distance/30))}%`;
+        document.getElementById("death-screen").classList.remove("hidden");
+        alertMsg.style.opacity = 0;
+    }
+
+    function jump() {
+        if (gameActive && player.y >= canvas.height - 150) player.dy = -player.jumpForce;
+    }
+
+    window.onkeydown = (e) => { if(e.code === "Space") jump(); };
+    canvas.onmousedown = jump;
+
+    function animate() {
+        update();
+        draw();
+        if (gameActive) requestAnimationFrame(animate);
+    }
+</script>
+</body>
+</html>
